@@ -123,10 +123,14 @@ export async function getStudentById(req, res) {
   const skillAssessment = isDatabaseConfigured()
     ? await SkillAssessment.findOne({ studentId: student.studentId }).sort({ updatedAt: -1 }).lean()
     : dbState.skillAssessments?.find((assessment) => assessment.studentId === student.studentId) || null
+  const account = !student.phone && isDatabaseConfigured()
+    ? await User.findOne({ role: 'Student', studentId: student.studentId }).select('phone').lean()
+    : null
 
   return res.json(buildStudentProfile({
     ...student,
     id: student.studentId,
+    phone: student.phone || account?.phone || '',
     skillAssessment: skillAssessment ? {
       technical: skillAssessment.technical || [],
       softSkills: skillAssessment.softSkills || [],

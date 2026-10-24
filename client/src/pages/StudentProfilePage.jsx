@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
-import { AlertTriangle, ArrowRight, BarChart3, BookOpen, BrainCircuit, BriefcaseBusiness, CheckCircle2, Plus, Save, Trash2, UserCircle2 } from 'lucide-react'
+import { AlertTriangle, ArrowRight, BarChart3, BookOpen, BrainCircuit, BriefcaseBusiness, CheckCircle2, Mail, Phone, Plus, Save, Trash2, UserCircle2 } from 'lucide-react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
 
@@ -53,6 +53,7 @@ export default function StudentProfilePage() {
   const navigate = useNavigate()
   const studentView = auth?.user?.role === 'Student'
   const adminView = auth?.user?.role === 'Admin'
+  const mentorView = auth?.user?.role === 'Mentor' || auth?.user?.role === 'Faculty'
   const [student, setStudent] = useState(null)
   const [insight, setInsight] = useState(null)
   const [selectedTab, setSelectedTab] = useState('Overview')
@@ -191,6 +192,10 @@ export default function StudentProfilePage() {
             <div>
               <div className="text-2xl font-bold text-slate-900">{student.name}</div>
               <div className="text-sm text-slate-500">{student.studentId} • {student.department} • Year {student.year}</div>
+              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-slate-600">
+                {student.email && <a href={`mailto:${student.email}`} className="inline-flex items-center gap-1 hover:text-indigo-700"><Mail size={14} />{student.email}</a>}
+                {student.phone && <a href={`tel:${student.phone}`} className="inline-flex items-center gap-1 hover:text-indigo-700"><Phone size={14} />{student.phone}</a>}
+              </div>
             </div>
           </div>
 
@@ -205,9 +210,9 @@ export default function StudentProfilePage() {
               <div className="text-xs uppercase tracking-[0.2em] text-slate-500">Success Score</div>
               <div className="mt-2 text-2xl font-bold text-slate-900">{student.successScore}</div>
             </div>
-            {adminView && (
+            {(adminView || mentorView) && (
               <button type="button" onClick={() => navigate(`/early-success/${encodeURIComponent(student.studentId)}`)} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white hover:bg-indigo-700">
-                Early Success Alert <ArrowRight size={16} />
+                Check & send support alert <ArrowRight size={16} />
               </button>
             )}
           </div>

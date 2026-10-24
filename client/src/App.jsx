@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
 import { NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -23,6 +24,7 @@ import {
   TrendingUp,
   BriefcaseBusiness,
   CalendarDays,
+  ClipboardList,
   CreditCard,
   MessageCircle,
   Megaphone,
@@ -38,13 +40,16 @@ import InterventionsPage from './pages/InterventionsPage'
 import DataImportPage from './pages/DataImportPage'
 import StudentProfilePage from './pages/StudentProfilePage'
 import LoginPage from './pages/LoginPage'
+import ChangePasswordPage from './pages/ChangePasswordPage'
 import EngagementPage from './pages/EngagementPage'
 import FeeDetailsPage from './pages/FeeDetailsPage'
 import StudyPlanPage from './pages/StudyPlanPage'
 import EarlySuccessPage from './pages/EarlySuccessPage'
+import PredictiveDashboardPage from './pages/PredictiveDashboardPage'
 import AdminManagementPage from './pages/AdminManagementPage'
 import MentorDashboardPage from './pages/MentorDashboardPage'
 import StudentDashboardPage from './pages/StudentDashboardPage'
+import AcademicManagementPage from './pages/AcademicManagementPage'
 import MyMentorPage from './pages/MyMentorPage'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import api from './services/api'
@@ -69,7 +74,7 @@ function AppShell() {
   const [showChat, setShowChat] = useState(false)
   const [chatInput, setChatInput] = useState('')
   const [chatMessages, setChatMessages] = useState([
-    { role: 'assistant', text: 'Hi! Ask about your progress, request a study task, or say “show my timetable” to view your personalized weekly plan.' }
+    { role: 'assistant', text: 'Hi! I can help with CampusPulse and design or build production-ready websites. What are you working on?' }
   ])
   const [studyDuration, setStudyDuration] = useState(30)
   const [studyProgressSaving, setStudyProgressSaving] = useState(false)
@@ -77,12 +82,29 @@ function AppShell() {
   const [feedbackForm, setFeedbackForm] = useState({ studentId: '', subject: '', understanding: '3', notes: '' })
   const [feedbackLoading, setFeedbackLoading] = useState(false)
   const [feedbackReports, setFeedbackReports] = useState([])
+  const [feedbackSubjects, setFeedbackSubjects] = useState([])
   const [feedbackError, setFeedbackError] = useState('')
   const [chatLoading, setChatLoading] = useState(false)
   const [toast, setToast] = useState('')
   const navigate = useNavigate()
 
   const [notifications, setNotifications] = useState([])
+
+  useEffect(() => {
+    if (auth?.user?.role !== 'Student') {
+      setFeedbackSubjects([])
+      return
+    }
+    let active = true
+    api.get('/feedback/subjects')
+      .then((response) => {
+        if (active) setFeedbackSubjects(response.data.data || [])
+      })
+      .catch((error) => {
+        if (active) setFeedbackError(error.response?.data?.message || 'Your subject list could not be loaded.')
+      })
+    return () => { active = false }
+  }, [auth?.user?.role, auth?.user?.studentId])
 
   useEffect(() => {
     if (!auth) return
@@ -140,13 +162,22 @@ function AppShell() {
   const sendChatText = async (message) => {
     if (!message || chatLoading) return
 
+    const userMessageIndex = chatMessages.length
+    const history = chatMessages
+      .filter((item) => item.copilot && ['user', 'assistant'].includes(item.role))
+      .slice(-12)
+      .map((item) => ({ role: item.role, content: item.text }))
     setChatMessages((current) => [...current, { role: 'user', text: message }])
     setChatLoading(true)
     try {
-      const response = await api.post('/chat', { message })
-      setChatMessages((current) => [...current, {
+      const response = await api.post('/chat', { message, history })
+      setChatMessages((current) => [...current.map((item, index) => index === userMessageIndex
+        ? { ...item, copilot: response.data.copilot === true }
+        : item), {
         role: 'assistant',
         text: response.data.reply,
+        copilot: response.data.copilot === true,
+        evidence: response.data.evidence,
         options: response.data.options,
         timetable: response.data.timetable,
         studyTimetable: response.data.timetable?.type === 'study' ? response.data.timetable : null,
@@ -287,11 +318,14 @@ function AppShell() {
     if (!role) return []
     if (role === 'Admin') return [
       { label: 'Dashboard', to: '/', icon: LayoutDashboard },
-      { label: 'Students', to: '/admin/manage?tab=students', icon: Users },
+      { label: 'Students', to: '/academics?tab=students', icon: Users },
+      { label: 'Student Accounts', to: '/admin/manage?tab=students', icon: UserCog },
+      { label: 'Academics', to: '/academics', icon: ClipboardList },
       { label: 'Mentors', to: '/admin/manage?tab=mentors', icon: UserCog },
       { label: 'Events', to: '/admin/manage?tab=events', icon: CalendarDays },
       { label: 'Announcements', to: '/admin/manage?tab=announcements', icon: Bell },
       { label: 'Analytics', to: '/analytics', icon: BarChart3 },
+      { label: 'Predictive Success', to: '/predictive', icon: BrainCircuit },
       { label: 'Segments', to: '/segments', icon: FolderKanban },
       { label: 'Interventions', to: '/interventions', icon: Workflow },
       { label: 'Data Integration', to: '/data', icon: Database },
@@ -300,12 +334,15 @@ function AppShell() {
     if (role === 'Mentor' || role === 'Faculty') return [
       { label: 'Dashboard', to: '/mentor', icon: LayoutDashboard },
       { label: 'My Students', to: '/mentor', icon: Users },
+      { label: 'Academics', to: '/academics', icon: ClipboardList },
+      { label: 'Predictive Support', to: '/predictive', icon: BrainCircuit },
       { label: 'Events', to: '/engagement', icon: CalendarDays },
       { label: 'Notifications', to: '/mentor', icon: Bell }
     ]
     return [
       { label: 'Dashboard', to: '/', icon: LayoutDashboard },
       { label: 'My Performance', to: '/students', icon: Users },
+      { label: 'Academics & Alerts', to: '/academics', icon: ClipboardList },
       { label: 'My Mentor', to: '/my-mentor', icon: UserCog },
       { label: 'Timetable', to: '/study-plan', icon: CalendarDays },
       { label: 'Events & Announcements', to: '/engagement', icon: Megaphone },
@@ -431,7 +468,13 @@ function AppShell() {
                         } catch (error) {
                           setToast(error.response?.data?.message || 'Notification could not be marked as read.')
                         }
-                        if (auth?.user?.role === 'Student') navigate(item.type === 'early-success' ? '/early-success' : item.type === 'announcement' ? '/engagement' : '/my-mentor')
+                        if (item.type === 'feedback-request' && auth?.user?.role === 'Student') {
+                          setFeedbackForm({ studentId: '', subject: '', understanding: '3', notes: '' })
+                          setFeedbackError('')
+                          setShowFeedbackForm(true)
+                          setShowChat(true)
+                        } else if (item.type === 'event' || item.type === 'announcement') navigate('/engagement')
+                        else if (auth?.user?.role === 'Student') navigate(item.type === 'early-success' ? '/early-success' : ['risk', 'attendance', 'marks', 'assignment', 'assignment-deadline', 'assignment-overdue', 'feedback'].includes(item.type) ? '/academics' : '/my-mentor')
                         else if ((auth?.user?.role === 'Mentor' || auth?.user?.role === 'Faculty') && item.studentId) navigate(`/students/${encodeURIComponent(item.studentId)}`)
                         else setToast(item.title)
                       }}
@@ -476,16 +519,16 @@ function AppShell() {
             </div>
           )}
 
-          {auth && auth.user.role !== 'Mentor' && auth.user.role !== 'Faculty' && (
+          {auth && (
             <div className="fixed bottom-6 right-6 z-40">
               {showChat && (
-                <section className="mb-3 flex h-[min(32rem,calc(100vh-8rem))] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl" aria-label="CampusPulse chat assistant">
+                <section className="mb-3 flex h-[min(38rem,calc(100vh-8rem))] w-[min(30rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl" aria-label="CampusPulse AI copilot">
                   <div className="flex items-center justify-between bg-indigo-700 px-4 py-3 text-white">
                     <div className="flex items-center gap-2">
                       <Sparkles size={18} />
                       <div>
-                        <div className="font-semibold">CampusPulse Assistant</div>
-                        <div className="text-xs text-indigo-100">Student success and campus help</div>
+                        <div className="font-semibold">CampusPulse Copilot</div>
+                        <div className="text-xs text-indigo-100">Campus help · futuristic web building</div>
                       </div>
                     </div>
                     <button type="button" onClick={() => setShowChat(false)} aria-label="Close chat" className="rounded-lg p-1 hover:bg-white/10">
@@ -493,11 +536,62 @@ function AppShell() {
                     </button>
                   </div>
                   <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50 p-3" aria-live="polite">
+                    {auth?.user?.role === 'Admin' && chatMessages.length === 1 && (
+                      <div className="rounded-xl border border-indigo-100 bg-indigo-50 p-3">
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-indigo-800">Ask about your student data</div>
+                        <div className="flex flex-wrap gap-2">
+                          {[
+                            'Which students are most at risk this semester?',
+                            'What factors are driving poor placement readiness?',
+                            'Show students with good CGPA but low employability',
+                            'What intervention should we prioritize for CSE department?'
+                          ].map((question) => (
+                            <button
+                              key={question}
+                              type="button"
+                              disabled={chatLoading}
+                              onClick={() => sendChatText(question)}
+                              className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-left text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                            >
+                              {question}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {chatMessages.length === 1 && (
+                      <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-3">
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-cyan-900">Build for the real world</div>
+                        <div className="flex flex-wrap gap-2">
+                          {[
+                            'Design a futuristic landing page for a climate-tech startup',
+                            'Build an accessible dashboard for a real-world workflow'
+                          ].map((question) => (
+                            <button
+                              key={question}
+                              type="button"
+                              disabled={chatLoading}
+                              onClick={() => sendChatText(question)}
+                              className="rounded-lg border border-cyan-200 bg-white px-2.5 py-1.5 text-left text-xs font-medium text-cyan-900 hover:bg-cyan-100 disabled:opacity-50"
+                            >
+                              {question}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     {chatMessages.map((item, index) => (
                       <div key={`${item.role}-${index}`} className={`max-w-[90%] ${item.role === 'user' ? 'ml-auto' : ''}`}>
-                        <div className={`whitespace-pre-wrap rounded-2xl px-3 py-2 text-sm leading-5 ${item.role === 'user' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 shadow-sm'}`}>
-                          {item.text}
+                        <div className={`rounded-2xl px-3 py-2 text-sm leading-5 ${item.role === 'user' ? 'whitespace-pre-wrap bg-indigo-600 text-white' : 'bg-white text-slate-700 shadow-sm [&_a]:font-medium [&_a]:text-indigo-700 [&_a]:underline [&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1 [&_code]:py-0.5 [&_h1]:mb-2 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_li]:ml-4 [&_li]:list-disc [&_ol_li]:list-decimal [&_p]:mb-2 [&_p:last-child]:mb-0 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-slate-950 [&_pre]:p-3 [&_pre]:text-xs [&_pre]:text-slate-100 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:mb-2'}`}>
+                          {item.role === 'user' ? item.text : (
+                            <ReactMarkdown>{item.text}</ReactMarkdown>
+                          )}
                         </div>
+                        {item.evidence && (
+                          <div className="mt-1 px-2 text-[10px] text-slate-500">
+                            Evidence: {item.evidence.source} · {item.evidence.studentCount} students
+                          </div>
+                        )}
                         {item.options?.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-2">
                             {item.options.map((branch) => (
@@ -624,15 +718,31 @@ function AppShell() {
                           placeholder="Student ID (e.g. STU1000)"
                         />
                       )}
-                      <input
-                        value={feedbackForm.subject}
-                        onChange={(event) => setFeedbackForm((current) => ({ ...current, subject: event.target.value }))}
-                        required
-                        minLength={2}
-                        maxLength={100}
-                        aria-label="Subject"
-                        placeholder="Subject (e.g. Mathematics)"
-                      />
+                      {auth?.user?.role === 'Student' ? (
+                        <select
+                          value={feedbackForm.subject}
+                          onChange={(event) => setFeedbackForm((current) => ({ ...current, subject: event.target.value }))}
+                          required
+                          aria-label="Subject"
+                          disabled={!feedbackSubjects.length}
+                        >
+                          <option value="">Choose one of your recorded subjects</option>
+                          {feedbackSubjects.map((subject) => <option key={subject} value={subject}>{subject}</option>)}
+                        </select>
+                      ) : (
+                        <input
+                          value={feedbackForm.subject}
+                          onChange={(event) => setFeedbackForm((current) => ({ ...current, subject: event.target.value }))}
+                          required
+                          minLength={2}
+                          maxLength={100}
+                          aria-label="Subject"
+                          placeholder="Subject (e.g. Mathematics)"
+                        />
+                      )}
+                      {auth?.user?.role === 'Student' && !feedbackSubjects.length && (
+                        <p className="text-xs text-amber-700">No subjects are recorded on your student profile yet. Ask your mentor or administrator to update your academic record.</p>
+                      )}
                       <label className="block text-xs font-medium text-slate-600" htmlFor="understanding-rating">How well do you understand it?</label>
                       <select
                         id="understanding-rating"
@@ -653,7 +763,7 @@ function AppShell() {
                         aria-label="Additional feedback"
                         placeholder="What topic is difficult? (optional)"
                       />
-                      <button type="submit" disabled={feedbackLoading} className="w-full rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
+                      <button type="submit" disabled={feedbackLoading || (auth?.user?.role === 'Student' && !feedbackSubjects.length)} className="w-full rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
                         {feedbackLoading ? 'Submitting…' : 'Submit subject feedback'}
                       </button>
                     </form>
@@ -694,9 +804,9 @@ function AppShell() {
                     <input
                       value={chatInput}
                       onChange={(event) => setChatInput(event.target.value)}
-                      maxLength={500}
+                      maxLength={4000}
                       aria-label="Message the assistant"
-                      placeholder="Ask about students or events..."
+                      placeholder="Ask a question or describe a website to build..."
                       className="min-w-0 flex-1"
                     />
                     <button type="submit" aria-label="Send message" disabled={!chatInput.trim() || chatLoading} className="rounded-xl bg-indigo-600 p-2.5 text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
@@ -717,12 +827,14 @@ function AppShell() {
               <Route path="/" element={<ProtectedRoute>{auth?.user?.role === 'Admin' ? <DashboardPage /> : auth?.user?.role === 'Mentor' || auth?.user?.role === 'Faculty' ? <MentorDashboardPage /> : <StudentDashboardPage />}</ProtectedRoute>} />
               <Route path="/admin/manage" element={<ProtectedRoute>{auth?.user?.role === 'Admin' ? <AdminManagementPage /> : <Navigate to="/" replace />}</ProtectedRoute>} />
               <Route path="/mentor" element={<ProtectedRoute>{auth?.user?.role === 'Mentor' || auth?.user?.role === 'Faculty' ? <MentorDashboardPage /> : <Navigate to="/" replace />}</ProtectedRoute>} />
+              <Route path="/predictive" element={<ProtectedRoute>{['Admin', 'Mentor', 'Faculty'].includes(auth?.user?.role) ? <PredictiveDashboardPage /> : <Navigate to="/" replace />}</ProtectedRoute>} />
               <Route path="/students" element={<ProtectedRoute><StudentsPage /></ProtectedRoute>} />
+              <Route path="/academics" element={<ProtectedRoute>{['Admin', 'Mentor', 'Faculty', 'Student'].includes(auth?.user?.role) ? <AcademicManagementPage /> : <Navigate to="/" replace />}</ProtectedRoute>} />
               <Route path="/my-mentor" element={<ProtectedRoute>{auth?.user?.role === 'Student' ? <MyMentorPage /> : <Navigate to="/" replace />}</ProtectedRoute>} />
               <Route path="/engagement" element={<ProtectedRoute><EngagementPage /></ProtectedRoute>} />
               <Route path="/fees" element={<ProtectedRoute>{auth?.user?.role === 'Admin' || auth?.user?.role === 'Student' ? <FeeDetailsPage /> : <Navigate to="/" replace />}</ProtectedRoute>} />
               <Route path="/study-plan" element={<ProtectedRoute>{auth?.user?.role === 'Student' ? <StudyPlanPage /> : <Navigate to="/" replace />}</ProtectedRoute>} />
-              <Route path="/early-success/:studentId?" element={<ProtectedRoute>{auth?.user?.role === 'Admin' || auth?.user?.role === 'Student' ? <EarlySuccessRoute /> : <Navigate to="/" replace />}</ProtectedRoute>} />
+              <Route path="/early-success/:studentId?" element={<ProtectedRoute>{['Admin', 'Student', 'Mentor', 'Faculty'].includes(auth?.user?.role) ? <EarlySuccessRoute /> : <Navigate to="/" replace />}</ProtectedRoute>} />
               <Route path="/students/:id" element={<ProtectedRoute><StudentProfilePage /></ProtectedRoute>} />
               <Route path="/risk" element={<ProtectedRoute>{auth?.user?.role === 'Admin' ? <RiskPage /> : <Navigate to="/" replace />}</ProtectedRoute>} />
               <Route path="/segments" element={<ProtectedRoute>{auth?.user?.role === 'Admin' ? <SegmentsPage /> : <Navigate to="/" replace />}</ProtectedRoute>} />
@@ -741,7 +853,12 @@ function AppShell() {
 export default function App() {
   return (
     <AuthProvider>
-      <AppShell />
+      <AuthenticatedApp />
     </AuthProvider>
   )
+}
+
+function AuthenticatedApp() {
+  const { auth } = useAuth()
+  return auth?.mustChangePassword ? <ChangePasswordPage /> : <AppShell />
 }

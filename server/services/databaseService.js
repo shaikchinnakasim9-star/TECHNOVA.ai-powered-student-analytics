@@ -8,7 +8,8 @@ export function isDatabaseConnected() {
 }
 
 export function isDatabaseConfigured() {
-  return Boolean(process.env.MONGODB_URI?.trim())
+  const mongoUri = process.env.MONGODB_URI?.trim()
+  return Boolean(mongoUri && !/<[^>]+>/.test(mongoUri))
 }
 
 function serializeStudent(student) {

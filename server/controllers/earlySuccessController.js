@@ -20,6 +20,20 @@ function resolveDemoStudentId(user) {
   return user.studentId || users.find((entry) => entry.id === user.id || entry.email === user.email)?.studentId || null
 }
 
+function isAssignedToMentor(student, user) {
+  if (!student || !user || !['Mentor', 'Faculty'].includes(user.role)) return false
+  const identities = new Set([
+    String(user.id || ''),
+    String(user._id || ''),
+    String(user.email || ''),
+    String(user.name || '')
+  ].filter(Boolean))
+  const assignedMentorId = String(student.mentorId || '')
+  const assignedFaculty = String(student.assignedFaculty || '')
+  return [...identities].some((identity) => identity === assignedMentorId)
+    || [...identities].some((identity) => identity.toLowerCase() === assignedFaculty.toLowerCase())
+}
+
 async function resolveStudentId(user) {
   const demoId = resolveDemoStudentId(user)
   if (demoId || !isDatabaseConfigured()) return demoId
@@ -200,6 +214,13 @@ export async function getEarlySuccess(req, res) {
 
   const loaded = await loadStudentContext(requestedStudentId)
   if (!loaded) return res.status(404).json({ message: 'Student not found.' })
+  if (req.user.role === 'Mentor' || req.user.role === 'Faculty') {
+    const assignedStudent = isDatabaseConfigured()
+      ? await Student.findOne({ studentId: requestedStudentId, status: { $ne: 'Inactive' } })
+        .select('mentorId assignedFaculty').lean()
+      : loaded.student.status === 'Inactive' ? null : loaded.student
+    if (!isAssignedToMentor(assignedStudent, req.user)) return res.status(404).json({ message: 'Student not found.' })
+  }
 
   let priorSnapshot
   if (isDatabaseConfigured()) {
@@ -265,6 +286,12 @@ export async function getEarlySuccess(req, res) {
 export async function markEarlySuccessNotificationRead(req, res) {
   const studentId = req.user.role === 'Student' ? await resolveStudentId(req.user) : req.body?.studentId
   if (!studentId) return res.status(404).json({ message: 'Student record could not be found.' })
+  if (req.user.role === 'Mentor' || req.user.role === 'Faculty') {
+    const student = isDatabaseConfigured()
+      ? await Student.findOne({ studentId, status: { $ne: 'Inactive' } }).select('mentorId assignedFaculty').lean()
+      : dbState.students.find((item) => item.studentId === studentId && item.status !== 'Inactive')
+    if (!isAssignedToMentor(student, req.user)) return res.status(404).json({ message: 'Student not found.' })
+  }
 
   if (isDatabaseConfigured()) {
     const notification = await EarlySuccessNotification.findOneAndUpdate(
@@ -280,5 +307,49 @@ export async function markEarlySuccessNotificationRead(req, res) {
   )
   if (!notification) return res.status(404).json({ message: 'Notification not found.' })
   notification.status = 'Read'
+  return res.json({ notification })
+}
+
+export async function reviewEarlySuccessNotification(req, res) {
+  const reviewStatus = String(req.body?.reviewStatus || '')
+  const reviewNote = String(req.body?.reviewNote || '').trim()
+  const studentId = String(req.body?.studentId || '').trim().toUpperCase()
+  if (!['Confirmed', 'Corrected', 'Dismissed'].includes(reviewStatus)) {
+    return res.status(400).json({ message: 'Choose Confirmed, Corrected, or Dismissed.' })
+  }
+  if (!studentId) return res.status(400).json({ message: 'Student ID is required.' })
+  if (reviewNote.length > 500) return res.status(400).json({ message: 'Review note must be 500 characters or fewer.' })
+  if (['Corrected', 'Dismissed'].includes(reviewStatus) && !reviewNote) {
+    return res.status(400).json({ message: 'Add a note explaining the correction or dismissal.' })
+  }
+
+  if (req.user.role === 'Mentor' || req.user.role === 'Faculty') {
+    const student = isDatabaseConfigured()
+      ? await Student.findOne({ studentId, status: { $ne: 'Inactive' } }).select('mentorId assignedFaculty').lean()
+      : dbState.students.find((item) => item.studentId === studentId && item.status !== 'Inactive')
+    if (!isAssignedToMentor(student, req.user)) return res.status(404).json({ message: 'Student not found.' })
+  }
+
+  const update = {
+    reviewStatus,
+    reviewNote,
+    reviewedBy: req.user.email || req.user.id || req.user.name,
+    reviewedAt: new Date()
+  }
+  if (isDatabaseConfigured()) {
+    const notification = await EarlySuccessNotification.findOneAndUpdate(
+      { _id: req.params.notificationId, studentId },
+      { $set: update },
+      { new: true, runValidators: true }
+    ).lean()
+    if (!notification) return res.status(404).json({ message: 'Early success notification not found.' })
+    return res.json({ notification })
+  }
+
+  const notification = (dbState.earlySuccessNotifications || []).find((item) =>
+    String(item.id || item._id) === req.params.notificationId && item.studentId === studentId
+  )
+  if (!notification) return res.status(404).json({ message: 'Early success notification not found.' })
+  Object.assign(notification, update)
   return res.json({ notification })
 }

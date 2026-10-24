@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Activity, AlertTriangle, ArrowRight, Bell, BookOpenCheck, CalendarCheck2, Check, CircleAlert, Clock3, GraduationCap, ShieldCheck, TrendingDown, TrendingUp } from 'lucide-react'
 import api from '../services/api'
+import { useAuth } from '../context/AuthContext'
 
 const priorityStyles = {
   Information: 'border-emerald-200 bg-emerald-50 text-emerald-800',
@@ -37,6 +38,9 @@ export default function EarlySuccessPage({ compact = false, studentId }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [markingId, setMarkingId] = useState('')
+  const [reviewingId, setReviewingId] = useState('')
+  const [reviewDrafts, setReviewDrafts] = useState({})
+  const { auth } = useAuth()
 
   const loadAssessment = async () => {
     setError('')
@@ -71,6 +75,31 @@ export default function EarlySuccessPage({ compact = false, studentId }) {
       setError(requestError.response?.data?.message || 'Could not update this notification.')
     } finally {
       setMarkingId('')
+    }
+  }
+
+  const saveReview = async (notification) => {
+    const id = notification.id || notification._id
+    const draft = reviewDrafts[id] || { reviewStatus: 'Confirmed', reviewNote: '' }
+    if (!id || !studentId || reviewingId) return
+    setReviewingId(id)
+    setError('')
+    try {
+      const response = await api.patch(`/early-success/notifications/${encodeURIComponent(id)}/review`, {
+        studentId,
+        reviewStatus: draft.reviewStatus,
+        reviewNote: draft.reviewNote
+      })
+      setData((current) => ({
+        ...current,
+        notifications: current.notifications.map((item) =>
+          (item.id || item._id) === id ? response.data.notification : item)
+      }))
+      setReviewDrafts((current) => ({ ...current, [id]: { ...draft, saved: true } }))
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || 'Could not save the alert review.')
+    } finally {
+      setReviewingId('')
     }
   }
 
@@ -246,17 +275,62 @@ export default function EarlySuccessPage({ compact = false, studentId }) {
               <ul className="mt-3 divide-y divide-slate-100">
                 {data.notifications.map((notification) => {
                   const id = notification.id || notification._id
+                  const draft = reviewDrafts[id] || { reviewStatus: 'Confirmed', reviewNote: '' }
                   return (
                     <li key={id} className="flex flex-wrap items-start justify-between gap-3 py-4">
                       <div>
                         <div className="font-medium text-slate-800">{notification.title}</div>
                         <div className="mt-1 text-sm text-slate-600">{notification.message}</div>
                         <div className="mt-1 text-xs text-slate-400">{new Date(notification.createdAt).toLocaleString()}</div>
+                        {notification.reviewStatus && notification.reviewStatus !== 'Pending' && (
+                          <div className="mt-2 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+                            Faculty review: {notification.reviewStatus}{notification.reviewNote ? ` — ${notification.reviewNote}` : ''}
+                          </div>
+                        )}
                       </div>
-                      {notification.status !== 'Read' && (
-                        <button type="button" onClick={() => markRead(notification)} disabled={Boolean(markingId)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-                          Mark as read
-                        </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {notification.status !== 'Read' && (
+                          <button type="button" onClick={() => markRead(notification)} disabled={Boolean(markingId)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                            Mark as read
+                          </button>
+                        )}
+                      </div>
+                      {['Admin', 'Mentor', 'Faculty'].includes(auth?.user?.role) && studentId && (
+                        <form
+                          className="w-full space-y-2 rounded-xl border border-indigo-100 bg-indigo-50 p-3"
+                          onSubmit={(event) => { event.preventDefault(); saveReview(notification) }}
+                        >
+                          <div className="text-xs font-semibold text-indigo-900">Faculty review · verify before acting</div>
+                          <p className="text-xs text-indigo-800">A correction or dismissal records your reason; update the source student record separately if its data is wrong.</p>
+                          <div className="grid gap-2 sm:grid-cols-[minmax(0,0.7fr),minmax(0,1.3fr),auto]">
+                            <select
+                              aria-label={`Review decision for ${notification.title}`}
+                              value={draft.reviewStatus}
+                              onChange={(event) => setReviewDrafts((current) => ({
+                                ...current,
+                                [id]: { ...draft, reviewStatus: event.target.value, saved: false }
+                              }))}
+                            >
+                              <option value="Confirmed">Confirm signal</option>
+                              <option value="Corrected">Correct information</option>
+                              <option value="Dismissed">Dismiss alert</option>
+                            </select>
+                            <input
+                              aria-label={`Review note for ${notification.title}`}
+                              maxLength={500}
+                              required={draft.reviewStatus !== 'Confirmed'}
+                              placeholder={draft.reviewStatus === 'Confirmed' ? 'Optional review note' : 'Explain correction or dismissal'}
+                              value={draft.reviewNote}
+                              onChange={(event) => setReviewDrafts((current) => ({
+                                ...current,
+                                [id]: { ...draft, reviewNote: event.target.value, saved: false }
+                              }))}
+                            />
+                            <button type="submit" disabled={reviewingId === id} className="rounded-lg bg-indigo-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                              {reviewingId === id ? 'Saving…' : draft.saved ? 'Saved' : 'Save review'}
+                            </button>
+                          </div>
+                        </form>
                       )}
                     </li>
                   )

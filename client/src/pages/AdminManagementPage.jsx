@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { CalendarDays, Megaphone, Pencil, Plus, Users, UserRound, Bot } from 'lucide-react'
+import { CalendarDays, Megaphone, Pencil, Plus, Search, Users, UserRound, Bot } from 'lucide-react'
 import api from '../services/api'
 
 const tabs = [
@@ -11,7 +11,7 @@ const tabs = [
   ['settings', 'Settings', Bot]
 ]
 
-const blankStudent = { name: '', studentId: '', department: '', year: '1', email: '', mentorId: '', status: 'Active' }
+const blankStudent = { name: '', studentId: '', department: '', year: '1', email: '', phone: '', mentorId: '', status: 'Active' }
 const defaultMentorPermissions = {
   canAddNotes: true,
   canGiveFeedback: true,
@@ -36,6 +36,7 @@ export default function AdminManagementPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [tab, setTab] = useState(searchParams.get('tab') || 'students')
   const [students, setStudents] = useState([])
+  const [studentSearch, setStudentSearch] = useState('')
   const [mentors, setMentors] = useState([])
   const [events, setEvents] = useState([])
   const [eventRegistrants, setEventRegistrants] = useState({})
@@ -51,6 +52,7 @@ export default function AdminManagementPage() {
   const [editingMentor, setEditingMentor] = useState('')
   const [editingEvent, setEditingEvent] = useState('')
   const [temporaryPassword, setTemporaryPassword] = useState('')
+  const [resetCredentials, setResetCredentials] = useState([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -87,7 +89,43 @@ export default function AdminManagementPage() {
     if (tabs.some(([key]) => key === nextTab)) setTab(nextTab)
   }, [searchParams])
 
-  const resetNotice = () => { setNotice(''); setError(''); setTemporaryPassword('') }
+  const resetNotice = () => { setNotice(''); setError(''); setTemporaryPassword(''); setResetCredentials([]) }
+
+  const resetStudentPasswords = async () => {
+    resetNotice()
+    if (!window.confirm('Reset passwords for every student account? Existing student sessions will be signed out. Each student must choose a new password at their next login.')) return
+
+    setSaving(true)
+    try {
+      const response = await api.post('/management/students/reset-passwords')
+      setResetCredentials(response.data.credentials || [])
+      setNotice(response.data.count
+        ? `Temporary passwords generated for ${response.data.count} student account${response.data.count === 1 ? '' : 's'}. Share each password securely; this list is shown only once.`
+        : 'No student login accounts were found to reset.')
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || 'Student passwords could not be reset.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const normalizedStudentSearch = studentSearch.trim().toLowerCase()
+  const filteredStudents = normalizedStudentSearch
+    ? students.filter((student) => {
+      const mentor = mentors.find((item) => item.id === student.mentorId)
+      return [
+        student.name,
+        student.studentId,
+        student.email,
+        student.department,
+        student.year,
+        student.status,
+        mentor?.name,
+        mentor?.email,
+        student.assignedFaculty
+      ].some((value) => String(value || '').toLowerCase().includes(normalizedStudentSearch))
+    })
+    : students
 
   const saveStudent = async (event) => {
     event.preventDefault()
@@ -118,6 +156,7 @@ export default function AdminManagementPage() {
       department: student.department || '',
       year: String(student.year || 1),
       email: student.email || '',
+      phone: student.phone || '',
       mentorId: student.mentorId || '',
       status: student.status || 'Active'
     })
@@ -154,7 +193,7 @@ export default function AdminManagementPage() {
     try {
       if (editingEvent) await api.put(`/management/events/${encodeURIComponent(editingEvent)}`, eventForm)
       else await api.post('/management/events', eventForm)
-      setNotice(editingEvent ? 'Event updated.' : 'Event created.')
+      setNotice(editingEvent ? 'Event updated.' : 'Event published and students and mentors notified.')
       setEventForm(blankEvent)
       setEditingEvent('')
       await load()
@@ -300,6 +339,24 @@ export default function AdminManagementPage() {
           {temporaryPassword && <div className="mt-1 font-semibold">{temporaryPassword}</div>}
         </div>
       )}
+      {resetCredentials.length > 0 && (
+        <section aria-label="One-time student temporary passwords" className="chart-panel space-y-3">
+          <h2 className="text-lg font-semibold text-slate-900">One-time student credentials</h2>
+          <p className="text-sm text-slate-600">Share each password privately with the matching student. Students must replace it when they sign in. Leave this page to clear the list.</p>
+          <div className="max-h-96 overflow-auto rounded-xl border border-slate-200">
+            <table className="min-w-full text-left text-sm">
+              <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-3">Student</th><th className="p-3">Email</th><th className="p-3">Temporary password</th></tr></thead>
+              <tbody>{resetCredentials.map((credential) => (
+                <tr key={credential.email} className="border-t border-slate-100">
+                  <td className="p-3">{credential.name}{credential.studentId ? <div className="text-xs text-slate-500">{credential.studentId}</div> : null}</td>
+                  <td className="p-3">{credential.email}</td>
+                  <td className="p-3 font-mono">{credential.temporaryPassword}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </section>
+      )}
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Administration sections">
         {tabs.map(([key, label, Icon]) => (
           <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => { resetNotice(); setTab(key); setSearchParams({ tab: key }) }} className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold ${tab === key ? 'bg-indigo-600 text-white' : 'border border-slate-200 bg-white text-slate-700'}`}>
@@ -322,6 +379,7 @@ export default function AdminManagementPage() {
                   <input required placeholder="Department" value={studentForm.department} onChange={(event) => setStudentForm({ ...studentForm, department: event.target.value })} />
                   <select aria-label="Student year" value={studentForm.year} onChange={(event) => setStudentForm({ ...studentForm, year: event.target.value })}>{[1, 2, 3, 4].map((year) => <option key={year} value={year}>Year {year}</option>)}</select>
                 </div>
+                <input type="tel" maxLength={40} placeholder="Student phone (optional)" value={studentForm.phone} onChange={(event) => setStudentForm({ ...studentForm, phone: event.target.value })} />
                 <label className="block text-sm font-medium text-slate-700">Assign mentor</label>
                 <select aria-label="Assign mentor" value={studentForm.mentorId} onChange={(event) => setStudentForm({ ...studentForm, mentorId: event.target.value })}>
                   <option value="">No mentor yet</option>
@@ -335,10 +393,26 @@ export default function AdminManagementPage() {
                 {!editingStudent && <p className="text-xs text-slate-500">A secure temporary password is generated and shown once after account creation.</p>}
               </form>
               <div className="chart-panel overflow-x-auto">
-                <h2 className="mb-4 text-lg font-semibold text-slate-900">Students · {students.length}</h2>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-lg font-semibold text-slate-900">Students · {filteredStudents.length}</h2>
+                  <button type="button" className="secondary-btn text-sm" onClick={resetStudentPasswords} disabled={saving}>
+                    {saving ? 'Resetting…' : 'Reset all student passwords'}
+                  </button>
+                  <label className="relative w-full sm:w-64">
+                    <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="search"
+                      aria-label="Search students by name, ID, department, or mentor"
+                      placeholder="Search students..."
+                      value={studentSearch}
+                      onChange={(event) => setStudentSearch(event.target.value)}
+                      className="w-full pl-9"
+                    />
+                  </label>
+                </div>
                 <table className="min-w-full text-left text-sm">
                   <thead><tr className="border-b text-xs uppercase text-slate-500"><th className="py-2 pr-3">Student</th><th className="py-2 pr-3">Department</th><th className="py-2 pr-3">Mentor</th><th className="py-2 pr-3">Status</th><th className="py-2">Actions</th></tr></thead>
-                  <tbody>{students.map((student) => {
+                  <tbody>{filteredStudents.map((student) => {
                     const mentor = mentors.find((item) => item.id === student.mentorId)
                     return <tr key={student.studentId} className="border-b border-slate-100">
                       <td className="py-3 pr-3"><div className="font-semibold">{student.name}</div><div className="text-xs text-slate-500">{student.studentId} · Year {student.year}</div></td>
@@ -347,7 +421,7 @@ export default function AdminManagementPage() {
                       <td className="py-3 pr-3">{student.status || 'Active'}</td>
                       <td className="py-3"><div className="flex gap-2"><button type="button" onClick={() => editStudent(student)} className="rounded-lg border p-2 text-indigo-700" aria-label={`Edit ${student.name}`}><Pencil size={14} /></button><button type="button" onClick={() => deactivateStudent(student)} disabled={student.status === 'Inactive'} className="rounded-lg border p-2 text-rose-700 disabled:opacity-40">Deactivate</button></div></td>
                     </tr>
-                  })}</tbody>
+                  })}{filteredStudents.length === 0 && <tr><td colSpan={5} className="py-8 text-center text-sm text-slate-500">{normalizedStudentSearch ? 'No students match your search.' : 'No students found.'}</td></tr>}</tbody>
                 </table>
               </div>
             </div>

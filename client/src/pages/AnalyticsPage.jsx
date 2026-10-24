@@ -68,8 +68,8 @@ export default function AnalyticsPage() {
               <YAxis />
               <Tooltip />
               <Legend />
-              <Bar dataKey="attendance" fill="#22c55e" radius={[5, 5, 0, 0]} />
-              <Bar dataKey="placement" fill="#3b82f6" radius={[5, 5, 0, 0]} />
+              <Bar dataKey="attendance" fill="#4338ca" radius={[5, 5, 0, 0]} />
+              <Bar dataKey="placement" fill="#64748b" radius={[5, 5, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>

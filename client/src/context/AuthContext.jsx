@@ -13,7 +13,21 @@ export function AuthProvider({ children }) {
     const response = await api.post('/auth/login', payload)
     const nextAuth = {
       user: response.data.user,
-      token: response.data.token
+      token: response.data.token,
+      mustChangePassword: response.data.mustChangePassword === true
+    }
+    localStorage.setItem('campuspulse-auth', JSON.stringify(nextAuth))
+    localStorage.setItem('campuspulse-token', nextAuth.token)
+    setAuth(nextAuth)
+    return nextAuth
+  }
+
+  const completePasswordChange = async (payload) => {
+    const response = await api.post('/auth/change-password', payload)
+    const nextAuth = {
+      user: response.data.user,
+      token: response.data.token,
+      mustChangePassword: false
     }
     localStorage.setItem('campuspulse-auth', JSON.stringify(nextAuth))
     localStorage.setItem('campuspulse-token', nextAuth.token)
@@ -27,7 +41,7 @@ export function AuthProvider({ children }) {
     setAuth(null)
   }
 
-  const value = useMemo(() => ({ auth, login, logout }), [auth])
+  const value = useMemo(() => ({ auth, login, logout, completePasswordChange }), [auth])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 

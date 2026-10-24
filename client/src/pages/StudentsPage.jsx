@@ -11,6 +11,7 @@ export default function StudentsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [filters, setFilters] = useState({ department: '', year: '', risk: '', search: '' })
+  const [searchInput, setSearchInput] = useState('')
   const [page, setPage] = useState(1)
   const [meta, setMeta] = useState({ total: 0, pages: 1 })
 
@@ -36,6 +37,14 @@ export default function StudentsPage() {
   }
 
   useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      setFilters((current) => current.search === searchInput ? current : { ...current, search: searchInput })
+    }, 250)
+    return () => window.clearTimeout(timeout)
+  }, [searchInput])
+
+  useEffect(() => {
+    setPage(1)
     loadStudents(1)
   }, [filters, studentView])
 
@@ -55,8 +64,18 @@ export default function StudentsPage() {
 
       {!studentView && (
         <div className="chart-panel">
-          <div className="grid gap-4 md:grid-cols-4">
-            <input aria-label="Search students" placeholder="Search" value={filters.search} onChange={(event) => setFilters({ ...filters, search: event.target.value })} />
+          <div className="grid gap-4 md:grid-cols-6">
+            <label className="relative md:col-span-3">
+              <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                aria-label="Search students by name, ID, or department"
+                placeholder="Search students by name, ID, or department"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                className="w-full pl-10"
+              />
+            </label>
             <select aria-label="Filter by department" value={filters.department} onChange={(event) => setFilters({ ...filters, department: event.target.value })}>
               <option value="">Department</option>
               <option value="CSE">CSE</option>
@@ -125,7 +144,7 @@ export default function StudentsPage() {
         </div>
 
         {loading && <p className="py-8 text-center text-sm text-slate-500">Loading your profile…</p>}
-        {!loading && students.length === 0 && !error && <p className="py-8 text-center text-sm text-slate-500">No student profile is available.</p>}
+        {!loading && students.length === 0 && !error && <p className="py-8 text-center text-sm text-slate-500">{filters.search || filters.department || filters.year || filters.risk ? 'No students match your search and filters.' : 'No student profile is available.'}</p>}
         {!studentView && <div className="mt-4 flex items-center justify-between">
           <div className="text-sm text-slate-500">{meta.total} records</div>
           <div className="flex items-center gap-2">

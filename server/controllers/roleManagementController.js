@@ -46,6 +46,7 @@ const mentorPermissionForType = {
   Feedback: 'canGiveFeedback',
   Task: 'canCreateTasks',
   Message: 'canMessageStudents',
+  Alert: 'canMessageStudents',
   Session: 'canScheduleSessions',
   Goal: 'canManageGoals'
 }
@@ -56,7 +57,7 @@ function error(res, status, message) {
 
 function safeUser(user) {
   if (!user) return null
-  const { password, ...safe } = plain(user)
+  const { password, mustChangePassword, passwordVersion, ...safe } = plain(user)
   return { ...safe, id: safe.id || String(safe._id || '') }
 }
 
@@ -234,27 +235,34 @@ export async function createStudent(req, res) {
   const name = String(req.body?.name || '').trim()
   const studentId = String(req.body?.studentId || '').trim().toUpperCase()
   const email = String(req.body?.email || '').trim().toLowerCase()
+  const phone = String(req.body?.phone || '').trim()
   const year = Number(req.body?.year)
   const password = String(req.body?.password || '')
   if (!name || !studentId || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return error(res, 400, 'Name, student ID, and valid email are required.')
+  if (phone.length > 40) return error(res, 400, 'Phone number must be 40 characters or fewer.')
   if (!Number.isInteger(year) || year < 1 || year > 8) return error(res, 400, 'Year must be a valid number.')
   if (password && password.length < 8) return error(res, 400, 'Password must contain at least 8 characters.')
   const idTaken = isDatabaseConfigured() ? await Student.exists({ studentId }) : dbState.students.some((item) => item.studentId === studentId)
   const emailTaken = isDatabaseConfigured() ? await User.exists({ email }) : users.some((item) => item.email.toLowerCase() === email)
   if (idTaken) return error(res, 409, 'That student ID already exists.')
   if (emailTaken) return error(res, 409, 'An account already exists with this email.')
-  const mentor = req.body?.mentorId ? await findMentor(req.body.mentorId) : null
+  const mentor = mentorRole(req.user.role)
+    ? await findMentor(req.user.id || req.user.email)
+    : req.body?.mentorId ? await findMentor(req.body.mentorId) : null
+  if (mentorRole(req.user.role) && !mentor) return error(res, 403, 'Your active mentor account could not be verified.')
   if (req.body?.mentorId && !mentor) return error(res, 400, 'Choose an active mentor.')
+  const generatedPassword = !password
   const temporaryPassword = password || randomBytes(9).toString('hex')
   const student = {
-    studentId, name, email, year, department: String(req.body?.department || '').trim(),
+    studentId, name, email, phone, year, department: String(req.body?.department || mentor?.department || '').trim(),
     mentorId: mentor ? accountId(mentor) : undefined, assignedFaculty: mentor?.name || '',
     status: 'Active', riskLevel: 'LOW', successScore: 0, academicPerformance: 0,
     attendance: 0, lmsActivity: 0, assignmentCompletion: 0, cgpa: 0
   }
   const account = {
     name, email, password: await bcrypt.hash(temporaryPassword, 12),
-    role: 'Student', studentId, department: student.department, status: 'Active'
+    role: 'Student', studentId, department: student.department, phone, status: 'Active',
+    mustChangePassword: generatedPassword, passwordVersion: 0
   }
   let savedStudent
   let savedAccount
@@ -276,16 +284,63 @@ export async function createStudent(req, res) {
     await notify(accountId(mentor), studentId, 'New student assigned to you', `${name} (${studentId}) has been assigned to your student group.`, 'assignment')
     await notify(accountId(savedAccount), studentId, 'Your mentor assignment', `You have been assigned to Mentor ${mentor.name}.`, 'assignment')
   }
-  return res.status(201).json({ student: buildStudentProfile({ ...plain(savedStudent), id: studentId }), temporaryPassword })
+  return res.status(201).json({
+    student: buildStudentProfile({ ...plain(savedStudent), id: studentId }),
+    ...(generatedPassword ? { temporaryPassword } : {})
+  })
+}
+
+export async function resetStudentPasswords(req, res) {
+  const studentAccounts = isDatabaseConfigured()
+    ? await User.find({ role: 'Student' }).select('_id name email studentId passwordVersion').lean()
+    : users.filter((user) => user.role === 'Student')
+
+  const credentials = await Promise.all(studentAccounts.map(async (account) => {
+    const temporaryPassword = randomBytes(18).toString('base64url')
+    return {
+      account,
+      password: await bcrypt.hash(temporaryPassword, 12),
+      credential: {
+        name: account.name,
+        email: account.email,
+        studentId: account.studentId || '',
+        temporaryPassword
+      }
+    }
+  }))
+
+  if (isDatabaseConfigured() && credentials.length > 0) {
+    await User.bulkWrite(credentials.map(({ account, password }) => ({
+      updateOne: {
+        filter: { _id: account._id },
+        update: {
+          $set: { password, mustChangePassword: true },
+          $inc: { passwordVersion: 1 }
+        }
+      }
+    })))
+  } else if (!isDatabaseConfigured()) {
+    for (const { account, password } of credentials) {
+      account.password = password
+      account.mustChangePassword = true
+      account.passwordVersion = (account.passwordVersion || 0) + 1
+    }
+  }
+
+  return res.json({
+    count: credentials.length,
+    credentials: credentials.map(({ credential }) => credential)
+  })
 }
 
 export async function updateStudent(req, res) {
   const student = await findStudent(req.params.id)
   if (!student) return error(res, 404, 'Student not found.')
   const update = {}
-  for (const field of ['name', 'department']) {
+  for (const field of ['name', 'department', 'phone']) {
     if (req.body?.[field] !== undefined) update[field] = String(req.body[field]).trim()
   }
+  if (update.phone && update.phone.length > 40) return error(res, 400, 'Phone number must be 40 characters or fewer.')
   if (req.body?.year !== undefined) {
     const year = Number(req.body.year)
     if (!Number.isInteger(year) || year < 1 || year > 8) return error(res, 400, 'Year must be a valid number.')
@@ -350,6 +405,18 @@ async function eventList() {
   return isDatabaseConfigured() ? CampusEvent.find().sort({ date: 1 }).lean() : [...dbState.events]
 }
 
+async function notifyEventAudience(event) {
+  const recipients = isDatabaseConfigured()
+    ? await User.find({
+      role: { $in: ['Student', 'Mentor', 'Faculty'] },
+      status: { $ne: 'Inactive' }
+    }).select('_id studentId').lean()
+    : users.filter((user) => ['Student', 'Mentor', 'Faculty'].includes(user.role) && user.status !== 'Inactive')
+  const message = `A new campus event is scheduled for ${new Date(event.date).toLocaleDateString()} at ${event.time}, ${event.location}.`
+  await Promise.all(recipients.map((recipient) =>
+    notify(accountId(recipient), recipient.studentId, `New campus event: ${event.title}`, message, 'event')))
+}
+
 export async function getEvents(req, res) {
   let events = await eventList()
   if (req.user.role === 'Student') {
@@ -390,9 +457,11 @@ export async function createEvent(req, res) {
   const result = validateEvent(req.body)
   if (result.error) return error(res, 400, result.error)
   const event = { ...result.event, createdBy: req.user.id }
-  if (isDatabaseConfigured()) return res.status(201).json(await CampusEvent.create(event))
-  const saved = { ...event, id: newId(), createdAt: new Date().toISOString() }
-  dbState.events.push(saved)
+  const saved = isDatabaseConfigured()
+    ? await CampusEvent.create(event)
+    : { ...event, id: newId(), createdAt: new Date().toISOString() }
+  if (!isDatabaseConfigured()) dbState.events.push(saved)
+  if (saved.published) await notifyEventAudience(saved)
   return res.status(201).json(saved)
 }
 
@@ -591,9 +660,24 @@ export async function getMyMentor(req, res) {
 }
 
 export async function getMentorStudents(req, res) {
+  const mentor = await findAccount(req.user.id || req.user.email)
+  const mentorUser = { ...req.user, name: mentor?.name }
   const students = (await allStudents()).filter((student) =>
-    matchesAssignedMentor(student, req.user) && student.status !== 'Inactive')
-  return res.json(students.map((student) => buildStudentProfile({ ...student, id: student.studentId })))
+    matchesAssignedMentor(student, mentorUser) && student.status !== 'Inactive')
+  const studentIds = students.map((student) => student.studentId)
+  const accounts = isDatabaseConfigured()
+    ? await User.find({ role: 'Student', studentId: { $in: studentIds }, status: { $ne: 'Inactive' } }).select('studentId email phone').lean()
+    : users.filter((user) => user.role === 'Student' && studentIds.includes(user.studentId) && user.status !== 'Inactive')
+  const accountByStudentId = new Map(accounts.map((account) => [account.studentId, account]))
+  return res.json(students.map((student) => {
+    const account = accountByStudentId.get(student.studentId)
+    return buildStudentProfile({
+      ...student,
+      id: student.studentId,
+      email: student.email || account?.email || '',
+      phone: student.phone || account?.phone || ''
+    })
+  }))
 }
 
 async function scopedStudent(studentId, user) {
@@ -601,7 +685,10 @@ async function scopedStudent(studentId, user) {
   if (!student) return null
   if (student.status === 'Inactive' && user.role !== 'Admin') return null
   if (user.role === 'Student' && student.studentId !== user.studentId) return null
-  if (mentorRole(user.role) && !matchesAssignedMentor(student, user)) return null
+  if (mentorRole(user.role)) {
+    const mentor = await findAccount(user.id || user.email)
+    if (!matchesAssignedMentor(student, { ...user, name: mentor?.name })) return null
+  }
   return student
 }
 
@@ -632,6 +719,7 @@ export async function createMentorRecord(req, res) {
   if (!studentMessage && mentor?.mentorPermissions?.[mentorPermissionForType[type]] === false) {
     return error(res, 403, 'Your administrator has disabled this mentoring action.')
   }
+  if (type === 'Alert' && message.length > 850) return error(res, 400, 'Risk alert messages must be 850 characters or fewer.')
   const dueDate = req.body?.dueDate ? new Date(req.body.dueDate) : undefined
   if (dueDate && !Number.isFinite(dueDate.getTime())) return error(res, 400, 'Enter a valid task or session date.')
   const data = {
@@ -645,7 +733,13 @@ export async function createMentorRecord(req, res) {
   if (!isDatabaseConfigured()) dbState.mentorRecords.unshift(saved)
   const recipient = studentMessage ? mentor : await accountForStudent(student.studentId)
   if (recipient) {
-    await notify(accountId(recipient), student.studentId, studentMessage ? 'New student message' : `New mentor ${type.toLowerCase()}`, `${student.name}: ${title}`, 'message')
+    const notificationTitle = studentMessage
+      ? 'New student message'
+      : type === 'Alert' ? 'New mentor alert' : `New mentor ${type.toLowerCase()}`
+    const notificationMessage = type === 'Alert'
+      ? `${title}: ${message}`
+      : `${student.name}: ${title}`
+    await notify(accountId(recipient), student.studentId, notificationTitle, notificationMessage, 'message')
   }
   return res.status(201).json(saved)
 }

@@ -25,10 +25,17 @@ export async function authenticateToken(req, res, next) {
 
   try {
     const account = isDatabaseConfigured()
-      ? await User.findById(decoded.id).select('status').lean()
+      ? await User.findById(decoded.id).select('status mustChangePassword passwordVersion').lean()
       : users.find((user) => String(user.id) === String(decoded.id) || user.email === decoded.email)
     if (!account || account.status === 'Inactive') {
       return res.status(403).json({ message: 'This account is inactive or no longer available.' })
+    }
+    if ((account.passwordVersion || 0) !== (decoded.passwordVersion || 0)) {
+      return res.status(403).json({ message: 'This session is no longer valid. Please sign in again.' })
+    }
+    const isPasswordChangeRequest = req.baseUrl === '/api/auth' && req.path === '/change-password'
+    if ((account.mustChangePassword || decoded.mustChangePassword) && !isPasswordChangeRequest) {
+      return res.status(403).json({ message: 'Change your temporary password before continuing.' })
     }
     req.user = decoded
     return next()

@@ -4,6 +4,8 @@ const userSchema = new mongoose.Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true },
   password: { type: String, required: true },
+  mustChangePassword: { type: Boolean, default: false },
+  passwordVersion: { type: Number, default: 0 },
   role: { type: String, enum: ['Admin', 'Faculty', 'Mentor', 'Student'], default: 'Student' },
   studentId: { type: String },
   department: String,
@@ -27,6 +29,7 @@ const academicRecordSchema = new mongoose.Schema({
     subject: String,
     score: Number,
     currentScore: Number,
+    maxScore: Number,
     internalScore: Number,
     previousExamScore: Number,
     assignmentScore: Number,
@@ -110,7 +113,8 @@ const riskAssessmentSchema = new mongoose.Schema({
     engagement: { type: Number, min: 0, max: 100 },
     learning: { type: Number, min: 0, max: 100 },
     administrative: { type: Number, min: 0, max: 100 },
-    performanceTrend: { type: Number, min: 0, max: 100 }
+    performanceTrend: { type: Number, min: 0, max: 100 },
+    placement: { type: Number, min: 0, max: 100 }
   },
   dataCoverage: {
     availableCategories: Number,
@@ -150,6 +154,10 @@ const earlySuccessNotificationSchema = new mongoose.Schema({
   reasons: [{ type: String }],
   signature: { type: String, required: true },
   status: { type: String, enum: ['Unread', 'Read'], default: 'Unread' },
+  reviewStatus: { type: String, enum: ['Pending', 'Confirmed', 'Corrected', 'Dismissed'], default: 'Pending' },
+  reviewNote: { type: String, default: '', maxlength: 500 },
+  reviewedBy: String,
+  reviewedAt: Date,
   createdAt: { type: Date, default: Date.now }
 }, { timestamps: true })
 
@@ -162,6 +170,7 @@ const interventionSchema = new mongoose.Schema({
   assignedFaculty: String,
   createdDate: Date,
   dueDate: Date,
+  successIndicator: { type: String, maxlength: 300 },
   status: { type: String, enum: ['Open', 'In Progress', 'Completed', 'Escalated'] },
   notes: String,
   actionTaken: String,
@@ -171,13 +180,17 @@ const interventionSchema = new mongoose.Schema({
   outcomeRiskScore: { type: Number, min: 0, max: 100 },
   outcome: String,
   outcomeAssessment: { type: String, enum: ['Improved', 'No Change', 'Needs More Support', 'Not Yet Reviewed'], default: 'Not Yet Reviewed' },
-  outcomeReviewedAt: Date
+  outcomeReviewedAt: Date,
+  outcomeReviewedBy: String,
+  lastFollowUpAt: Date,
+  followedUpBy: String
 }, { timestamps: true })
 
 const studentSchema = new mongoose.Schema({
   studentId: { type: String, required: true, unique: true },
   name: String,
   email: String,
+  phone: String,
   department: String,
   year: Number,
   semester: Number,
@@ -186,6 +199,7 @@ const studentSchema = new mongoose.Schema({
     subject: String,
     score: Number,
     currentScore: Number,
+    maxScore: Number,
     internalScore: Number,
     previousExamScore: Number,
     assignmentScore: Number,
@@ -242,6 +256,7 @@ const studentSchema = new mongoose.Schema({
   riskFactors: [{ name: String, value: Number, impact: String }],
   assignedFaculty: String,
   mentorId: { type: String, index: true },
+  isDemoData: { type: Boolean, default: false },
   status: { type: String, enum: ['Active', 'Inactive'], default: 'Active' }
 }, { timestamps: true })
 
@@ -274,17 +289,21 @@ const announcementSchema = new mongoose.Schema({
 const campusNotificationSchema = new mongoose.Schema({
   recipientId: { type: String, required: true, index: true },
   studentId: String,
+  subject: String,
+  assignmentId: String,
+  assessmentId: String,
   title: { type: String, required: true, maxlength: 160 },
   message: { type: String, required: true, maxlength: 1000 },
-  type: { type: String, enum: ['assignment', 'announcement', 'message', 'system'], default: 'system' },
+  type: { type: String, enum: ['assignment', 'assignment-deadline', 'assignment-overdue', 'announcement', 'attendance', 'event', 'feedback', 'feedback-request', 'marks', 'message', 'risk', 'system'], default: 'system' },
   priority: { type: String, enum: ['Information', 'Attention', 'Urgent Support'], default: 'Information' },
+  dedupeKey: { type: String, sparse: true, unique: true },
   readAt: Date
 }, { timestamps: true })
 
 const mentorRecordSchema = new mongoose.Schema({
   studentId: { type: String, required: true, index: true },
   mentorId: { type: String, required: true, index: true },
-  type: { type: String, enum: ['Note', 'Feedback', 'Task', 'Message', 'Session', 'Goal'], required: true },
+  type: { type: String, enum: ['Alert', 'Note', 'Feedback', 'Task', 'Message', 'Session', 'Goal'], required: true },
   title: { type: String, required: true, trim: true, maxlength: 120 },
   message: { type: String, required: true, maxlength: 3000 },
   dueDate: Date,
@@ -359,6 +378,88 @@ const studyPlanSchema = new mongoose.Schema({
   recalculatedAt: Date
 }, { timestamps: true })
 
+const academicSubjectSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true, maxlength: 100 },
+  department: { type: String, required: true, trim: true, maxlength: 100 },
+  year: { type: Number, required: true, min: 1, max: 8 },
+  className: { type: String, required: true, trim: true, maxlength: 100 },
+  studentIds: [{ type: String }],
+  facultyIds: [{ type: String }]
+}, { timestamps: true })
+academicSubjectSchema.index({ name: 1, department: 1, year: 1, className: 1 }, { unique: true })
+
+const academicAttendanceSchema = new mongoose.Schema({
+  studentId: { type: String, required: true, index: true },
+  subject: { type: String, required: true, trim: true },
+  date: { type: String, required: true },
+  className: { type: String, required: true },
+  period: { type: Number, required: true, min: 1, max: 20 },
+  status: { type: String, enum: ['Present', 'Absent', 'Late'], required: true },
+  recordedBy: { type: String, required: true },
+  editedBy: String
+}, { timestamps: true })
+academicAttendanceSchema.index({ studentId: 1, subject: 1, date: 1, period: 1 }, { unique: true })
+
+const academicAssignmentSchema = new mongoose.Schema({
+  title: { type: String, required: true, trim: true, maxlength: 160 },
+  subject: { type: String, required: true, trim: true, maxlength: 100 },
+  description: { type: String, required: true, maxlength: 5000 },
+  assignedDate: { type: Date, required: true },
+  dueDate: { type: Date, required: true },
+  maxMarks: { type: Number, required: true, min: 1, max: 10000 },
+  className: String,
+  studentIds: [{ type: String, required: true }],
+  createdBy: { type: String, required: true }
+}, { timestamps: true })
+
+const academicSubmissionSchema = new mongoose.Schema({
+  assignmentId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
+  studentId: { type: String, required: true, index: true },
+  status: { type: String, enum: ['Pending', 'Submitted', 'Late', 'Graded'], default: 'Pending' },
+  submittedAt: Date,
+  marks: { type: Number, min: 0 },
+  feedback: { type: String, maxlength: 2000, default: '' },
+  updatedBy: String
+}, { timestamps: true })
+academicSubmissionSchema.index({ assignmentId: 1, studentId: 1 }, { unique: true })
+
+const academicAssessmentSchema = new mongoose.Schema({
+  studentId: { type: String, required: true, index: true },
+  subject: { type: String, required: true, trim: true, maxlength: 100 },
+  assessmentName: { type: String, required: true, trim: true, maxlength: 160 },
+  obtainedMarks: { type: Number, required: true, min: 0 },
+  maxMarks: { type: Number, required: true, min: 1 },
+  percentage: { type: Number, required: true, min: 0, max: 100 },
+  assessmentDate: { type: Date, required: true },
+  feedback: { type: String, maxlength: 2000, default: '' },
+  riskStatus: { type: String, enum: ['Good', 'Needs Improvement', 'At Risk'], required: true },
+  actionPlan: { type: [String], default: [] },
+  actionPlanReviewed: { type: Boolean, default: false },
+  actionPlanReviewedBy: String,
+  actionPlanReviewedAt: Date,
+  history: [{ obtainedMarks: Number, maxMarks: Number, percentage: Number, feedback: String, updatedBy: String, updatedAt: Date }],
+  recordedBy: { type: String, required: true }
+}, { timestamps: true })
+
+const academicRiskAlertSchema = new mongoose.Schema({
+  studentId: { type: String, required: true, index: true },
+  assessmentId: { type: String, required: true },
+  subject: { type: String, required: true },
+  percentage: { type: Number, required: true, min: 0, max: 100 },
+  threshold: { type: Number, required: true, min: 0, max: 100 },
+  status: { type: String, enum: ['Open', 'Resolved'], default: 'Open' },
+  actionPlan: { type: [String], default: [] },
+  reviewedBy: String
+}, { timestamps: true })
+academicRiskAlertSchema.index({ assessmentId: 1 }, { unique: true })
+
+const academicSettingsSchema = new mongoose.Schema({
+  key: { type: String, unique: true, default: 'academic' },
+  attendanceThreshold: { type: Number, min: 0, max: 100, default: 75 },
+  marksThreshold: { type: Number, min: 0, max: 100, default: 60 },
+  updatedBy: String
+}, { timestamps: true })
+
 export const User = mongoose.models.User || mongoose.model('User', userSchema)
 export const Student = mongoose.models.Student || mongoose.model('Student', studentSchema)
 export const AcademicRecord = mongoose.models.AcademicRecord || mongoose.model('AcademicRecord', academicRecordSchema)
@@ -382,3 +483,10 @@ export const CampusNotification = mongoose.models.CampusNotification || mongoose
 export const MentorRecord = mongoose.models.MentorRecord || mongoose.model('MentorRecord', mentorRecordSchema)
 export const CampusSettings = mongoose.models.CampusSettings || mongoose.model('CampusSettings', campusSettingsSchema)
 export const EventRegistration = mongoose.models.EventRegistration || mongoose.model('EventRegistration', eventRegistrationSchema)
+export const AcademicSubject = mongoose.models.AcademicSubject || mongoose.model('AcademicSubject', academicSubjectSchema)
+export const AcademicAttendance = mongoose.models.AcademicAttendance || mongoose.model('AcademicAttendance', academicAttendanceSchema)
+export const AcademicAssignment = mongoose.models.AcademicAssignment || mongoose.model('AcademicAssignment', academicAssignmentSchema)
+export const AcademicSubmission = mongoose.models.AcademicSubmission || mongoose.model('AcademicSubmission', academicSubmissionSchema)
+export const AcademicAssessment = mongoose.models.AcademicAssessment || mongoose.model('AcademicAssessment', academicAssessmentSchema)
+export const AcademicRiskAlert = mongoose.models.AcademicRiskAlert || mongoose.model('AcademicRiskAlert', academicRiskAlertSchema)
+export const AcademicSettings = mongoose.models.AcademicSettings || mongoose.model('AcademicSettings', academicSettingsSchema)

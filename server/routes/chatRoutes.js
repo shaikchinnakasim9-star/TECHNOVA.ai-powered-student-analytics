@@ -6,7 +6,7 @@ import { asyncHandler } from '../middleware/asyncHandler.js'
 
 const router = express.Router()
 
-router.post('/', authenticateToken, requireRole('Admin', 'Student'), asyncHandler(postChatMessage))
+router.post('/', authenticateToken, asyncHandler(postChatMessage))
 router.post('/study/recommendation', authenticateToken, requireRole('Student'), asyncHandler(getStudyRecommendation))
 router.post('/study/progress', authenticateToken, requireRole('Student'), asyncHandler(recordStudyProgress))
 

@@ -52,6 +52,8 @@ const generateStudent = (index) => {
     studentId: `STU${1000 + index}`,
     name: `Student ${index + 1}`,
     email: `student${index + 1}@campuspulse.ai`,
+    assignedFaculty: index % 10 === 0 ? 'faculty@campuspulse.ai' : undefined,
+    isDemoData: true,
     department,
     year,
     semester: Math.min(8, Math.max(1, year * 2 - 1 + (index % 2))),
@@ -105,6 +107,15 @@ export function generateDemoStudents(count = 500) {
     student.placementReadiness = Math.min(student.placementReadiness, 42)
     student.riskLevel = 'HIGH'
     student.successScore = Math.min(student.successScore, 58)
+  }
+
+  const nearFailureCount = Math.min(8, highRiskCount)
+  for (let i = 0; i < nearFailureCount; i += 1) {
+    students[i].subjectScores = [{
+      subject: 'Core subject',
+      currentScore: 32 + i,
+      previousScore: 48 + i
+    }]
   }
 
   return students
@@ -234,5 +245,12 @@ export const dbState = {
   riskAssessments: [],
   earlySuccessChecks: [],
   earlySuccessNotifications: [],
+  academicSubjects: [],
+  academicAttendance: [],
+  academicAssignments: [],
+  academicSubmissions: [],
+  academicAssessments: [],
+  academicRiskAlerts: [],
+  academicSettings: { attendanceThreshold: 75, marksThreshold: 60 },
   users
 }

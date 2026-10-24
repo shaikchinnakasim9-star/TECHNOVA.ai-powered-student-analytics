@@ -24,6 +24,7 @@ import {
   markNotificationRead,
   registerForEvent,
   cancelEventRegistration,
+  resetStudentPasswords,
   updateEvent,
   updateMentor,
   updateMentorRecord,
@@ -37,7 +38,8 @@ const router = express.Router()
 const staffRoles = requireRole('Admin', 'Mentor', 'Faculty')
 
 router.get('/students', authenticateToken, staffRoles, asyncHandler(listStudents))
-router.post('/students', authenticateToken, requireRole('Admin'), asyncHandler(createStudent))
+router.post('/students', authenticateToken, requireRole('Admin', 'Mentor', 'Faculty'), asyncHandler(createStudent))
+router.post('/students/reset-passwords', authenticateToken, requireRole('Admin'), asyncHandler(resetStudentPasswords))
 router.patch('/students/:id', authenticateToken, requireRole('Admin'), asyncHandler(updateStudent))
 router.delete('/students/:id', authenticateToken, requireRole('Admin'), asyncHandler(deactivateStudent))
 
