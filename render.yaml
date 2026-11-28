@@ -13,10 +13,7 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: CLIENT_URL
-        fromService:
-          type: static
-          name: campuspulse-web
-          property: url
+        value: https://campuspulse-web.onrender.com
 
   - type: web
     name: campuspulse-web
@@ -30,7 +27,4 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_URL
-        fromService:
-          type: web
-          name: campuspulse-api
-          property: host
+        value: https://campuspulse-api.onrender.com
